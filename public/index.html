@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>火焰之纹章 - 战术策略</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="game-header">
+      <h1>⚔️ 战术战棋 ⚔️</h1>
+      <div id="turnInfo" class="turn-info">等待游戏开始...</div>
+      <div id="teamInfo" class="team-info"></div>
+    </header>
+
+    <div id="lobbyPanel" class="lobby-panel">
+      <div class="lobby-box">
+        <h2>加入游戏</h2>
+        <div class="form-group">
+          <label>玩家名称:</label>
+          <input type="text" id="playerName" placeholder="输入你的名字" value="玩家1">
+        </div>
+        <div class="form-group">
+          <label>房间ID (留空创建新房):</label>
+          <input type="text" id="roomId" placeholder="房间ID">
+        </div>
+        <button id="joinBtn" class="btn btn-primary">加入 / 创建房间</button>
+        <p class="hint">提示：打开两个浏览器窗口，一个创建房间，另一个输入房间ID加入即可双人对战</p>
+      </div>
+    </div>
+
+    <div id="gamePanel" class="game-panel" style="display: none;">
+      <div class="game-main">
+        <div id="canvasContainer" class="canvas-container">
+          <canvas id="gameCanvas"></canvas>
+        </div>
+
+        <div class="sidebar">
+          <div class="action-buttons">
+            <button id="endTurnBtn" class="btn btn-turn">结束回合</button>
+            <button id="attackBtn" class="btn btn-attack" style="display: none;">攻击</button>
+            <button id="healBtn" class="btn btn-heal" style="display: none;">治疗</button>
+            <button id="waitBtn" class="btn btn-wait" style="display: none;">待机</button>
+            <button id="cancelBtn" class="btn btn-cancel" style="display: none;">取消</button>
+          </div>
+
+          <div id="unitPanel" class="unit-panel" style="display: none;">
+          </div>
+
+          <div class="chat-panel">
+            <h3>聊天</h3>
+            <div id="chatLog" class="chat-log"></div>
+            <input type="text" id="chatInput" class="chat-input" placeholder="输入消息...">
+          </div>
+        </div>
+      </div>
+
+      <div class="game-controls-hint">
+        <span>🖱️ 左键：选择/移动/攻击</span>
+        <span>🖱️ 右键：取消选择</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="/shared/grid.js"></script>
+  <script src="/shared/combat.js"></script>
+  <script src="/shared/turnState.js"></script>
+  <script src="/shared/messageCodec.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

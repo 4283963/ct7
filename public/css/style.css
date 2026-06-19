@@ -1,0 +1,384 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  background: #1a1a2e;
+  color: #e0e0e0;
+  min-height: 100vh;
+}
+
+.container {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 15px;
+}
+
+.game-header {
+  text-align: center;
+  margin-bottom: 15px;
+  padding: 10px;
+  background: linear-gradient(135deg, #16213e 0%, #0f3460 100%);
+  border-radius: 8px;
+  border: 2px solid #e94560;
+}
+
+.game-header h1 {
+  font-size: 24px;
+  color: #e94560;
+  margin-bottom: 8px;
+  text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+}
+
+.turn-info {
+  font-size: 16px;
+  color: #ffd700;
+  font-weight: bold;
+}
+
+.team-info {
+  font-size: 14px;
+  color: #90caf9;
+  margin-top: 4px;
+}
+
+.lobby-panel {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 400px;
+}
+
+.lobby-box {
+  background: #16213e;
+  padding: 30px;
+  border-radius: 12px;
+  border: 2px solid #0f3460;
+  width: 100%;
+  max-width: 400px;
+}
+
+.lobby-box h2 {
+  text-align: center;
+  margin-bottom: 20px;
+  color: #e94560;
+}
+
+.form-group {
+  margin-bottom: 15px;
+}
+
+.form-group label {
+  display: block;
+  margin-bottom: 6px;
+  color: #90caf9;
+  font-size: 14px;
+}
+
+.form-group input {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #0f3460;
+  border-radius: 6px;
+  background: #1a1a2e;
+  color: #e0e0e0;
+  font-size: 14px;
+}
+
+.form-group input:focus {
+  outline: none;
+  border-color: #e94560;
+}
+
+.btn {
+  padding: 10px 20px;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+  font-weight: bold;
+  transition: all 0.2s;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: #e94560;
+  color: white;
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ff6b81;
+  transform: translateY(-1px);
+}
+
+.btn-turn {
+  background: #ff9800;
+  color: white;
+  width: 100%;
+  padding: 12px;
+  font-size: 16px;
+  margin-bottom: 10px;
+}
+
+.btn-turn:hover:not(:disabled) {
+  background: #ffa726;
+}
+
+.btn-attack {
+  background: #f44336;
+  color: white;
+  padding: 8px 16px;
+  margin-right: 5px;
+  margin-bottom: 5px;
+}
+
+.btn-attack:hover:not(:disabled) {
+  background: #ef5350;
+}
+
+.btn-heal {
+  background: #4caf50;
+  color: white;
+  padding: 8px 16px;
+  margin-right: 5px;
+  margin-bottom: 5px;
+}
+
+.btn-heal:hover:not(:disabled) {
+  background: #66bb6a;
+}
+
+.btn-wait {
+  background: #795548;
+  color: white;
+  padding: 8px 16px;
+  margin-right: 5px;
+  margin-bottom: 5px;
+}
+
+.btn-wait:hover:not(:disabled) {
+  background: #8d6e63;
+}
+
+.btn-cancel {
+  background: #607d8b;
+  color: white;
+  padding: 8px 16px;
+  margin-bottom: 5px;
+}
+
+.btn-cancel:hover:not(:disabled) {
+  background: #78909c;
+}
+
+.hint {
+  margin-top: 15px;
+  font-size: 12px;
+  color: #90a4ae;
+  text-align: center;
+}
+
+.game-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.game-main {
+  display: flex;
+  gap: 15px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.canvas-container {
+  background: #0d1b2a;
+  padding: 10px;
+  border-radius: 8px;
+  border: 2px solid #1b263b;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+#gameCanvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 4px;
+}
+
+.sidebar {
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.action-buttons {
+  background: #16213e;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #0f3460;
+}
+
+.unit-panel {
+  background: #16213e;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #0f3460;
+}
+
+.unit-panel h3 {
+  color: #ffd700;
+  margin-bottom: 10px;
+  font-size: 16px;
+  border-bottom: 1px solid #0f3460;
+  padding-bottom: 6px;
+}
+
+.unit-info {
+  font-size: 13px;
+  line-height: 1.8;
+  color: #b0bec5;
+}
+
+.hp-bar {
+  height: 10px;
+  background: #333;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 4px 0;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #4caf50, #8bc34a);
+  transition: width 0.3s;
+}
+
+.weapon-info {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #0f3460;
+}
+
+.weapon-info h4 {
+  color: #90caf9;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.chat-panel {
+  background: #16213e;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #0f3460;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 200px;
+}
+
+.chat-panel h3 {
+  color: #90caf9;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+
+.chat-log {
+  flex: 1;
+  overflow-y: auto;
+  background: #0d1b2a;
+  border-radius: 4px;
+  padding: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 8px;
+  max-height: 200px;
+}
+
+.chat-message {
+  margin-bottom: 4px;
+  word-break: break-all;
+}
+
+.chat-name {
+  color: #e94560;
+  font-weight: bold;
+}
+
+.chat-input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #0f3460;
+  border-radius: 4px;
+  background: #1a1a2e;
+  color: #e0e0e0;
+  font-size: 13px;
+}
+
+.chat-input:focus {
+  outline: none;
+  border-color: #e94560;
+}
+
+.game-controls-hint {
+  text-align: center;
+  font-size: 12px;
+  color: #78909c;
+  padding: 8px;
+  background: #16213e;
+  border-radius: 6px;
+}
+
+.game-controls-hint span {
+  margin: 0 15px;
+}
+
+@media (max-width: 900px) {
+  .game-main {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .sidebar {
+    width: 100%;
+    max-width: 576px;
+  }
+
+  .chat-panel {
+    min-height: 150px;
+  }
+
+  .chat-log {
+    max-height: 150px;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1a1a2e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #0f3460;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #e94560;
+}

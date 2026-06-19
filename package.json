@@ -1,0 +1,16 @@
+{
+  "name": "fire-emblem-like-tactics",
+  "version": "0.1.0",
+  "description": "A multiplayer turn-based tactical RPG web game inspired by Fire Emblem",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=16.0.0"
+  }
+}
