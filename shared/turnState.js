@@ -169,6 +169,23 @@
     return newState;
   }
 
+  function forceFinishUnit(state) {
+    const allowedPhases = [
+      PHASE.PLAYER_UNIT_SELECTED,
+      PHASE.PLAYER_MOVING,
+      PHASE.PLAYER_ACTION,
+      PHASE.PLAYER_ACTION_RESOLVING
+    ];
+    if (!allowedPhases.includes(state.phase)) return null;
+
+    const newState = { ...state };
+    newState.selectedUnitId = null;
+    newState.pendingMove = null;
+    newState.pendingAction = null;
+    newState.phase = PHASE.PLAYER_SELECT_UNIT;
+    return newState;
+  }
+
   function startPlayerTurn(state) {
     const newState = { ...state };
     newState.phase = PHASE.PLAYER_TURN_START;
@@ -260,6 +277,7 @@
     setPendingAction,
     executeAction,
     finishUnitAction,
+    forceFinishUnit,
     startPlayerTurn,
     beginPlayerSelection,
     endPlayerTurn,

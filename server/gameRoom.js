@@ -29,12 +29,73 @@ function createGameRoom(hostPlayerId, hostPlayerName) {
     grid: grid,
     units: units,
     turnState: beginState,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    _operationLock: false,
+    _lockOwner: null,
+    _processedMessageIds: new Set(),
+    _lastSnapshot: null
   };
 
   addPlayerToRoom(room, hostPlayerId, hostPlayerName, 'player');
+  _snapshotRoomState(room);
 
   return room;
+}
+
+function _snapshotRoomState(room) {
+  try {
+    room._lastSnapshot = JSON.stringify({
+      units: room.units.map(u => ({ id: u.id, x: u.x, y: u.y, hasMoved: u.hasMoved, hasActed: u.hasActed })),
+      turnState: { phase: room.turnState.phase, selectedUnitId: room.turnState.selectedUnitId }
+    });
+  } catch (e) {}
+}
+
+function _validateStateConsistency(room, operation) {
+  if (!room._lastSnapshot) return true;
+  try {
+    const snap = JSON.parse(room._lastSnapshot);
+    for (const snapUnit of snap.units) {
+      const realUnit = room.units.find(u => u.id === snapUnit.id);
+      if (!realUnit) continue;
+      if (snapUnit.hasMoved === true && realUnit.hasMoved === false) {
+        console.error(`[CONSISTENCY ERROR] ${operation}: Unit ${realUnit.id} hasMoved rolled back!`);
+        realUnit.hasMoved = true;
+      }
+      if (snapUnit.hasActed === true && realUnit.hasActed === false) {
+        console.error(`[CONSISTENCY ERROR] ${operation}: Unit ${realUnit.id} hasActed rolled back!`);
+        realUnit.hasActed = true;
+      }
+    }
+  } catch (e) {}
+  return true;
+}
+
+function _acquireRoomLock(room, operation, messageId) {
+  if (room._operationLock) {
+    console.warn(`[LOCK CONFLICT] ${operation} blocked by ${room._lockOwner}`);
+    return false;
+  }
+  if (messageId && room._processedMessageIds.has(messageId)) {
+    console.warn(`[REPLAY DETECTED] Duplicate message id: ${messageId}`);
+    return false;
+  }
+  room._operationLock = true;
+  room._lockOwner = operation;
+  if (messageId) {
+    room._processedMessageIds.add(messageId);
+    if (room._processedMessageIds.size > 500) {
+      const idsArr = Array.from(room._processedMessageIds);
+      room._processedMessageIds = new Set(idsArr.slice(-250));
+    }
+  }
+  return true;
+}
+
+function _releaseRoomLock(room) {
+  room._operationLock = false;
+  room._lockOwner = null;
+  _snapshotRoomState(room);
 }
 
 function _setupDefaultTerrain(grid) {
@@ -158,290 +219,418 @@ function isCurrentPlayerTurn(room, playerId) {
   return room.turnState.currentTeam === team;
 }
 
-function handleSelectUnit(room, playerId, unitId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleSelectUnit(room, playerId, unitId, msgId) {
+  if (!_acquireRoomLock(room, 'selectUnit', msgId)) {
+    return { success: false, error: 'Server busy, please try again later' };
   }
-  if (!canPlayerControlUnit(room, playerId, unitId)) {
-    return { success: false, error: 'Cannot control this unit' };
-  }
+  _validateStateConsistency(room, 'selectUnit');
 
-  const unit = getUnitById(room, unitId);
-  if (!TurnState.canSelectUnit(room.turnState, unit)) {
-    return { success: false, error: 'Cannot select this unit' };
-  }
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+    if (!canPlayerControlUnit(room, playerId, unitId)) {
+      return { success: false, error: 'Cannot control this unit' };
+    }
 
-  const newState = TurnState.selectUnit(room.turnState, unit);
-  if (!newState) {
-    return { success: false, error: 'Failed to select unit' };
-  }
+    const unit = getUnitById(room, unitId);
+    if (!unit) return { success: false, error: 'Unit not found' };
 
-  room.turnState = newState;
-  return { success: true, unitId: unitId };
+    if (unit.hasMoved === true && unit.hasActed === true) {
+      return { success: false, error: 'Unit has finished this turn' };
+    }
+
+    if (!TurnState.canSelectUnit(room.turnState, unit)) {
+      return { success: false, error: 'Cannot select this unit' };
+    }
+
+    const newState = TurnState.selectUnit(room.turnState, unit);
+    if (!newState) {
+      return { success: false, error: 'Failed to select unit' };
+    }
+
+    room.turnState = newState;
+    return { success: true, unitId: unitId };
+  } finally {
+    _releaseRoomLock(room);
+  }
 }
 
-function handleDeselectUnit(room, playerId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleDeselectUnit(room, playerId, msgId) {
+  if (!_acquireRoomLock(room, 'deselectUnit', msgId)) {
+    return { success: false, error: 'Server busy' };
   }
 
-  const unitId = room.turnState.selectedUnitId;
-  const newState = TurnState.deselectUnit(room.turnState);
-  room.turnState = newState;
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
 
-  return { success: true, unitId: unitId };
+    const unitId = room.turnState.selectedUnitId;
+    const newState = TurnState.deselectUnit(room.turnState);
+    room.turnState = newState;
+
+    return { success: true, unitId: unitId };
+  } finally {
+    _releaseRoomLock(room);
+  }
 }
 
-function handleMoveUnit(room, playerId, unitId, path) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleMoveUnit(room, playerId, unitId, path, msgId) {
+  if (!_acquireRoomLock(room, 'moveUnit', msgId)) {
+    return { success: false, error: 'Server busy, please try again later' };
   }
-  if (!canPlayerControlUnit(room, playerId, unitId)) {
-    return { success: false, error: 'Cannot control this unit' };
+  _validateStateConsistency(room, 'moveUnit');
+
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+    if (!canPlayerControlUnit(room, playerId, unitId)) {
+      return { success: false, error: 'Cannot control this unit' };
+    }
+
+    const unit = getUnitById(room, unitId);
+    if (!unit) return { success: false, error: 'Unit not found' };
+
+    if (unit.hasMoved === true) {
+      console.error(`[CHEAT DETECTED] Player ${playerId} tried to move unit ${unitId} twice!`);
+      return { success: false, error: 'Unit has already moved this turn' };
+    }
+
+    if (room.turnState.selectedUnitId !== unitId) {
+      return { success: false, error: 'Unit is not selected' };
+    }
+
+    if (!TurnState.canMoveUnit(room.turnState, unit)) {
+      return { success: false, error: 'Unit cannot move' };
+    }
+
+    if (!path || path.length < 2) {
+      return { success: false, error: 'Invalid path' };
+    }
+
+    const startPos = path[0];
+    const endPos = path[path.length - 1];
+
+    if (startPos.x !== unit.x || startPos.y !== unit.y) {
+      return { success: false, error: 'Path does not start at unit position' };
+    }
+
+    const findResult = GridSystem.findPath(
+      room.grid,
+      unit.x, unit.y,
+      endPos.x, endPos.y,
+      unit.move,
+      room.units.filter(u => u.isAlive)
+    );
+
+    if (!findResult) {
+      return { success: false, error: 'No valid path to destination' };
+    }
+
+    const newState = TurnState.setPendingMove(room.turnState, findResult.path);
+    if (!newState) {
+      return { success: false, error: 'Failed to set move' };
+    }
+
+    const confirmedState = TurnState.confirmMove(newState);
+    if (!confirmedState) {
+      return { success: false, error: 'Failed to confirm move' };
+    }
+
+    unit.x = endPos.x;
+    unit.y = endPos.y;
+    Object.defineProperty(unit, 'hasMoved', {
+      value: true,
+      writable: true,
+      configurable: true,
+      enumerable: true
+    });
+    unit.hasMoved = true;
+    room.turnState = confirmedState;
+
+    return {
+      success: true,
+      unitId: unitId,
+      path: findResult.path,
+      finalX: endPos.x,
+      finalY: endPos.y
+    };
+  } finally {
+    _releaseRoomLock(room);
   }
-
-  const unit = getUnitById(room, unitId);
-  if (!TurnState.canMoveUnit(room.turnState, unit)) {
-    return { success: false, error: 'Unit cannot move' };
-  }
-
-  if (!path || path.length < 2) {
-    return { success: false, error: 'Invalid path' };
-  }
-
-  const startPos = path[0];
-  const endPos = path[path.length - 1];
-
-  if (startPos.x !== unit.x || startPos.y !== unit.y) {
-    return { success: false, error: 'Path does not start at unit position' };
-  }
-
-  const findResult = GridSystem.findPath(
-    room.grid,
-    unit.x, unit.y,
-    endPos.x, endPos.y,
-    unit.move,
-    room.units.filter(u => u.isAlive)
-  );
-
-  if (!findResult) {
-    return { success: false, error: 'No valid path to destination' };
-  }
-
-  const newState = TurnState.setPendingMove(room.turnState, findResult.path);
-  if (!newState) {
-    return { success: false, error: 'Failed to set move' };
-  }
-
-  const confirmedState = TurnState.confirmMove(newState);
-  if (!confirmedState) {
-    return { success: false, error: 'Failed to confirm move' };
-  }
-
-  unit.x = endPos.x;
-  unit.y = endPos.y;
-  unit.hasMoved = true;
-  room.turnState = confirmedState;
-
-  return {
-    success: true,
-    unitId: unitId,
-    path: findResult.path,
-    finalX: endPos.x,
-    finalY: endPos.y
-  };
 }
 
-function handleAttack(room, playerId, attackerId, targetId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleAttack(room, playerId, attackerId, targetId, msgId) {
+  if (!_acquireRoomLock(room, 'attack', msgId)) {
+    return { success: false, error: 'Server busy' };
   }
-  if (!canPlayerControlUnit(room, playerId, attackerId)) {
-    return { success: false, error: 'Cannot control this unit' };
+  _validateStateConsistency(room, 'attack');
+
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+    if (!canPlayerControlUnit(room, playerId, attackerId)) {
+      return { success: false, error: 'Cannot control this unit' };
+    }
+    if (canPlayerControlUnit(room, playerId, targetId)) {
+      return { success: false, error: 'Cannot attack own unit' };
+    }
+
+    const attacker = getUnitById(room, attackerId);
+    const target = getUnitById(room, targetId);
+
+    if (!attacker || !target) {
+      return { success: false, error: 'Unit not found' };
+    }
+    if (!attacker.isAlive || !target.isAlive) {
+      return { success: false, error: 'Unit is already dead' };
+    }
+
+    if (attacker.hasActed === true) {
+      console.error(`[CHEAT DETECTED] Player ${playerId} tried to attack twice with unit ${attackerId}`);
+      return { success: false, error: 'Unit has already acted this turn' };
+    }
+
+    if (room.turnState.selectedUnitId !== attackerId) {
+      return { success: false, error: 'Unit is not selected' };
+    }
+
+    if (!TurnState.canPerformAction(room.turnState, attacker, TurnState.ACTION_TYPE.ATTACK)) {
+      return { success: false, error: 'Unit cannot attack' };
+    }
+    if (!attacker.equippedWeapon || attacker.equippedWeapon.isHeal) {
+      return { success: false, error: 'No attack weapon equipped' };
+    }
+
+    const dist = GridSystem.manhattanDistance(
+      { x: attacker.x, y: attacker.y },
+      { x: target.x, y: target.y }
+    );
+    const weapon = attacker.equippedWeapon;
+    if (dist < weapon.minRange || dist > weapon.maxRange) {
+      return { success: false, error: 'Target out of attack range' };
+    }
+
+    const targetTile = GridSystem.getTile(room.grid, target.x, target.y);
+    const targetTerrain = targetTile ? targetTile.terrain : null;
+
+    const combatResult = CombatSystem.simulateCombat(attacker, target, targetTerrain);
+
+    const newAttacker = combatResult.attacker;
+    const newDefender = combatResult.defender;
+
+    Object.assign(attacker, newAttacker);
+    Object.assign(target, newDefender);
+
+    attacker.hasActed = true;
+    attacker.hasMoved = true;
+
+    let attackerDied = false;
+    let defenderDied = false;
+
+    if (attacker.currentHp <= 0) {
+      attacker.isAlive = false;
+      attackerDied = true;
+    }
+    if (target.currentHp <= 0) {
+      target.isAlive = false;
+      defenderDied = true;
+    }
+
+    const phaseState = TurnState.setPendingAction(
+      room.turnState,
+      TurnState.ACTION_TYPE.ATTACK,
+      targetId,
+      target.x, target.y
+    );
+    const executingState = TurnState.executeAction(phaseState || room.turnState);
+    const finishedState = TurnState.finishUnitAction(executingState || room.turnState);
+    room.turnState = finishedState || TurnState.forceFinishUnit(room.turnState) || room.turnState;
+
+    const winner = TurnState.checkGameOver(room.units);
+    if (winner) {
+      room.turnState = TurnState.setGameOver(room.turnState, winner);
+      room.gameOver = true;
+    }
+
+    return {
+      success: true,
+      attacker: attacker,
+      defender: target,
+      rounds: combatResult.rounds,
+      attackerDied: attackerDied,
+      defenderDied: defenderDied,
+      gameOver: winner ? { winner: winner } : null
+    };
+  } finally {
+    _releaseRoomLock(room);
   }
-  if (canPlayerControlUnit(room, playerId, targetId)) {
-    return { success: false, error: 'Cannot attack own unit' };
-  }
-
-  const attacker = getUnitById(room, attackerId);
-  const target = getUnitById(room, targetId);
-
-  if (!attacker || !target) {
-    return { success: false, error: 'Unit not found' };
-  }
-  if (!attacker.isAlive || !target.isAlive) {
-    return { success: false, error: 'Unit is already dead' };
-  }
-  if (!TurnState.canPerformAction(room.turnState, attacker, TurnState.ACTION_TYPE.ATTACK)) {
-    return { success: false, error: 'Unit cannot attack' };
-  }
-  if (!attacker.equippedWeapon || attacker.equippedWeapon.isHeal) {
-    return { success: false, error: 'No attack weapon equipped' };
-  }
-
-  const dist = GridSystem.manhattanDistance(
-    { x: attacker.x, y: attacker.y },
-    { x: target.x, y: target.y }
-  );
-  const weapon = attacker.equippedWeapon;
-  if (dist < weapon.minRange || dist > weapon.maxRange) {
-    return { success: false, error: 'Target out of attack range' };
-  }
-
-  const targetTile = GridSystem.getTile(room.grid, target.x, target.y);
-  const targetTerrain = targetTile ? targetTile.terrain : null;
-
-  const combatResult = CombatSystem.simulateCombat(attacker, target, targetTerrain);
-
-  const newAttacker = combatResult.attacker;
-  const newDefender = combatResult.defender;
-
-  Object.assign(attacker, newAttacker);
-  Object.assign(target, newDefender);
-
-  attacker.hasActed = true;
-  attacker.hasMoved = true;
-
-  let attackerDied = false;
-  let defenderDied = false;
-
-  if (attacker.currentHp <= 0) {
-    attacker.isAlive = false;
-    attackerDied = true;
-  }
-  if (target.currentHp <= 0) {
-    target.isAlive = false;
-    defenderDied = true;
-  }
-
-  const finishedState = TurnState.finishUnitAction(TurnState.executeAction(room.turnState));
-  room.turnState = finishedState;
-
-  const winner = TurnState.checkGameOver(room.units);
-  if (winner) {
-    room.turnState = TurnState.setGameOver(room.turnState, winner);
-    room.gameOver = true;
-  }
-
-  return {
-    success: true,
-    attacker: attacker,
-    defender: target,
-    rounds: combatResult.rounds,
-    attackerDied: attackerDied,
-    defenderDied: defenderDied,
-    gameOver: winner ? { winner: winner } : null
-  };
 }
 
-function handleHeal(room, playerId, healerId, targetId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleHeal(room, playerId, healerId, targetId, msgId) {
+  if (!_acquireRoomLock(room, 'heal', msgId)) {
+    return { success: false, error: 'Server busy' };
   }
-  if (!canPlayerControlUnit(room, playerId, healerId)) {
-    return { success: false, error: 'Cannot control this unit' };
+  _validateStateConsistency(room, 'heal');
+
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+    if (!canPlayerControlUnit(room, playerId, healerId)) {
+      return { success: false, error: 'Cannot control this unit' };
+    }
+    if (!canPlayerControlUnit(room, playerId, targetId)) {
+      return { success: false, error: 'Can only heal allied units' };
+    }
+
+    const healer = getUnitById(room, healerId);
+    const target = getUnitById(room, targetId);
+
+    if (!healer || !target) {
+      return { success: false, error: 'Unit not found' };
+    }
+    if (!healer.isAlive || !target.isAlive) {
+      return { success: false, error: 'Unit is already dead' };
+    }
+
+    if (healer.hasActed === true) {
+      console.error(`[CHEAT DETECTED] Player ${playerId} double heal attempt on unit ${healerId}`);
+      return { success: false, error: 'Unit has already acted this turn' };
+    }
+
+    if (room.turnState.selectedUnitId !== healerId) {
+      return { success: false, error: 'Unit is not selected' };
+    }
+
+    if (!TurnState.canPerformAction(room.turnState, healer, TurnState.ACTION_TYPE.HEAL)) {
+      return { success: false, error: 'Unit cannot heal' };
+    }
+
+    const staffWeapon = healer.inventory.find(w => w.isHeal && w.currentUses > 0);
+    if (!staffWeapon) {
+      return { success: false, error: 'No heal staff available' };
+    }
+
+    const dist = GridSystem.manhattanDistance(
+      { x: healer.x, y: healer.y },
+      { x: target.x, y: target.y }
+    );
+    if (dist < staffWeapon.minRange || dist > staffWeapon.maxRange) {
+      return { success: false, error: 'Target out of heal range' };
+    }
+
+    const healAmount = CombatSystem.calculateHeal(healer, target, staffWeapon);
+    if (healAmount <= 0) {
+      return { success: false, error: 'Target is at full health' };
+    }
+
+    const newHp = CombatSystem.healUnit(target, healAmount);
+    staffWeapon.currentUses--;
+
+    healer.hasActed = true;
+    healer.hasMoved = true;
+
+    const phaseState = TurnState.setPendingAction(
+      room.turnState, TurnState.ACTION_TYPE.HEAL,
+      targetId, target.x, target.y
+    );
+    const executingState = TurnState.executeAction(phaseState || room.turnState);
+    const finishedState = TurnState.finishUnitAction(executingState || room.turnState);
+    room.turnState = finishedState || TurnState.forceFinishUnit(room.turnState) || room.turnState;
+
+    return {
+      success: true,
+      healerId: healerId,
+      targetId: targetId,
+      healAmount: healAmount,
+      targetHpAfter: newHp
+    };
+  } finally {
+    _releaseRoomLock(room);
   }
-  if (!canPlayerControlUnit(room, playerId, targetId)) {
-    return { success: false, error: 'Can only heal allied units' };
-  }
-
-  const healer = getUnitById(room, healerId);
-  const target = getUnitById(room, targetId);
-
-  if (!healer || !target) {
-    return { success: false, error: 'Unit not found' };
-  }
-  if (!healer.isAlive || !target.isAlive) {
-    return { success: false, error: 'Unit is already dead' };
-  }
-  if (!TurnState.canPerformAction(room.turnState, healer, TurnState.ACTION_TYPE.HEAL)) {
-    return { success: false, error: 'Unit cannot heal' };
-  }
-
-  const staffWeapon = healer.inventory.find(w => w.isHeal && w.currentUses > 0);
-  if (!staffWeapon) {
-    return { success: false, error: 'No heal staff available' };
-  }
-
-  const dist = GridSystem.manhattanDistance(
-    { x: healer.x, y: healer.y },
-    { x: target.x, y: target.y }
-  );
-  if (dist < staffWeapon.minRange || dist > staffWeapon.maxRange) {
-    return { success: false, error: 'Target out of heal range' };
-  }
-
-  const healAmount = CombatSystem.calculateHeal(healer, target, staffWeapon);
-  if (healAmount <= 0) {
-    return { success: false, error: 'Target is at full health' };
-  }
-
-  const newHp = CombatSystem.healUnit(target, healAmount);
-  staffWeapon.currentUses--;
-
-  healer.hasActed = true;
-  healer.hasMoved = true;
-
-  const finishedState = TurnState.finishUnitAction(TurnState.executeAction(room.turnState));
-  room.turnState = finishedState;
-
-  return {
-    success: true,
-    healerId: healerId,
-    targetId: targetId,
-    healAmount: healAmount,
-    targetHpAfter: newHp
-  };
 }
 
-function handleWait(room, playerId, unitId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleWait(room, playerId, unitId, msgId) {
+  if (!_acquireRoomLock(room, 'wait', msgId)) {
+    return { success: false, error: 'Server busy' };
   }
-  if (!canPlayerControlUnit(room, playerId, unitId)) {
-    return { success: false, error: 'Cannot control this unit' };
+  _validateStateConsistency(room, 'wait');
+
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+    if (!canPlayerControlUnit(room, playerId, unitId)) {
+      return { success: false, error: 'Cannot control this unit' };
+    }
+
+    const unit = getUnitById(room, unitId);
+    if (!unit || !unit.isAlive) {
+      return { success: false, error: 'Unit not found or dead' };
+    }
+
+    if (unit.hasActed === true) {
+      console.error(`[CHEAT DETECTED] Player ${playerId} double wait on unit ${unitId}`);
+      return { success: false, error: 'Unit has already finished' };
+    }
+
+    if (room.turnState.selectedUnitId !== unitId) {
+      return { success: false, error: 'Unit is not selected' };
+    }
+
+    unit.hasMoved = true;
+    unit.hasActed = true;
+
+    const phaseState = TurnState.setPendingAction(
+      room.turnState, TurnState.ACTION_TYPE.WAIT,
+      null, unit.x, unit.y
+    );
+    const executingState = TurnState.executeAction(phaseState || room.turnState);
+    const finishedState = TurnState.finishUnitAction(executingState || room.turnState);
+    room.turnState = finishedState || TurnState.forceFinishUnit(room.turnState) || room.turnState;
+
+    return { success: true, unitId: unitId };
+  } finally {
+    _releaseRoomLock(room);
   }
-
-  const unit = getUnitById(room, unitId);
-  if (!unit || !unit.isAlive) {
-    return { success: false, error: 'Unit not found or dead' };
-  }
-
-  unit.hasMoved = true;
-  unit.hasActed = true;
-
-  const finishedState = TurnState.finishUnitAction(room.turnState);
-  if (finishedState) {
-    room.turnState = finishedState;
-  }
-
-  return { success: true, unitId: unitId };
 }
 
-function handleEndTurn(room, playerId) {
-  if (!isCurrentPlayerTurn(room, playerId)) {
-    return { success: false, error: 'Not your turn' };
+function handleEndTurn(room, playerId, msgId) {
+  if (!_acquireRoomLock(room, 'endTurn', msgId)) {
+    return { success: false, error: 'Server busy' };
   }
 
-  const currentTeam = room.turnState.currentTeam;
-  const allUnits = room.units.filter(u => u.team === currentTeam && u.isAlive);
-  for (const unit of allUnits) {
-    CombatSystem.resetUnitTurn(unit);
+  try {
+    if (!isCurrentPlayerTurn(room, playerId)) {
+      return { success: false, error: 'Not your turn' };
+    }
+
+    const currentTeam = room.turnState.currentTeam;
+    const allUnits = room.units.filter(u => u.team === currentTeam && u.isAlive);
+    for (const unit of allUnits) {
+      CombatSystem.resetUnitTurn(unit);
+    }
+
+    const endedState = TurnState.endPlayerTurn(room.turnState);
+    if (!endedState) {
+      return { success: false, error: 'Cannot end turn now' };
+    }
+
+    room.turnState = TurnState.startEnemyTurn(endedState);
+
+    return {
+      success: true,
+      turnNumber: room.turnState.turnNumber,
+      team: room.turnState.currentTeam,
+      phase: room.turnState.phase
+    };
+  } finally {
+    _releaseRoomLock(room);
   }
-
-  const endedState = TurnState.endPlayerTurn(room.turnState);
-  if (!endedState) {
-    return { success: false, error: 'Cannot end turn now' };
-  }
-
-  room.turnState = TurnState.startEnemyTurn(endedState);
-
-  return {
-    success: true,
-    turnNumber: room.turnState.turnNumber,
-    team: room.turnState.currentTeam,
-    phase: room.turnState.phase
-  };
 }
 
 function handleStartEnemyTurnAI(room) {

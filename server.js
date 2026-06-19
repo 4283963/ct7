@@ -158,14 +158,14 @@ function handleLeaveRoom(clientId) {
   }
 }
 
-function handleSelectUnit(clientId, payload) {
+function handleSelectUnit(clientId, payload, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleSelectUnit(room, clientId, payload.unitId);
+  const result = GameRoom.handleSelectUnit(room, clientId, payload.unitId, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_ACTION', result.error));
     return;
@@ -174,27 +174,27 @@ function handleSelectUnit(clientId, payload) {
   broadcastToRoom(roomId, MessageCodec.buildServerUnitSelected(result.unitId, clientId));
 }
 
-function handleDeselectUnit(clientId) {
+function handleDeselectUnit(clientId, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleDeselectUnit(room, clientId);
+  const result = GameRoom.handleDeselectUnit(room, clientId, msgId);
   if (result.success && result.unitId) {
     broadcastToRoom(roomId, MessageCodec.buildServerUnitDeselected(result.unitId));
   }
 }
 
-function handleMoveUnit(clientId, payload) {
+function handleMoveUnit(clientId, payload, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleMoveUnit(room, clientId, payload.unitId, payload.path);
+  const result = GameRoom.handleMoveUnit(room, clientId, payload.unitId, payload.path, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_MOVE', result.error));
     return;
@@ -207,14 +207,14 @@ function handleMoveUnit(clientId, payload) {
   broadcastToRoom(roomId, MessageCodec.buildServerPhaseChange(room.turnState.phase));
 }
 
-function handleAttack(clientId, payload) {
+function handleAttack(clientId, payload, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleAttack(room, clientId, payload.attackerId, payload.targetId);
+  const result = GameRoom.handleAttack(room, clientId, payload.attackerId, payload.targetId, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_ATTACK', result.error));
     return;
@@ -240,14 +240,14 @@ function handleAttack(clientId, payload) {
   }
 }
 
-function handleHeal(clientId, payload) {
+function handleHeal(clientId, payload, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleHeal(room, clientId, payload.healerId, payload.targetId);
+  const result = GameRoom.handleHeal(room, clientId, payload.healerId, payload.targetId, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_HEAL', result.error));
     return;
@@ -261,14 +261,14 @@ function handleHeal(clientId, payload) {
   ));
 }
 
-function handleWait(clientId, payload) {
+function handleWait(clientId, payload, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleWait(room, clientId, payload.unitId);
+  const result = GameRoom.handleWait(room, clientId, payload.unitId, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_ACTION', result.error));
     return;
@@ -277,14 +277,14 @@ function handleWait(clientId, payload) {
   broadcastToRoom(roomId, MessageCodec.buildServerUnitWaited(result.unitId));
 }
 
-function handleEndTurn(clientId) {
+function handleEndTurn(clientId, msgId) {
   const roomId = clientToRoom.get(clientId);
   if (!roomId) return;
 
   const room = rooms.get(roomId);
   if (!room) return;
 
-  const result = GameRoom.handleEndTurn(room, clientId);
+  const result = GameRoom.handleEndTurn(room, clientId, msgId);
   if (!result.success) {
     sendToClient(clientId, MessageCodec.buildServerError('INVALID_ACTION', result.error));
     return;
@@ -393,31 +393,31 @@ function handleMessage(ws, clientId, rawMessage) {
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_SELECT_UNIT:
-      handleSelectUnit(clientId, msg.payload);
+      handleSelectUnit(clientId, msg.payload, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_DESELECT_UNIT:
-      handleDeselectUnit(clientId);
+      handleDeselectUnit(clientId, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_MOVE_UNIT:
-      handleMoveUnit(clientId, msg.payload);
+      handleMoveUnit(clientId, msg.payload, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_ATTACK:
-      handleAttack(clientId, msg.payload);
+      handleAttack(clientId, msg.payload, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_HEAL:
-      handleHeal(clientId, msg.payload);
+      handleHeal(clientId, msg.payload, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_WAIT:
-      handleWait(clientId, msg.payload);
+      handleWait(clientId, msg.payload, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_END_TURN:
-      handleEndTurn(clientId);
+      handleEndTurn(clientId, msg.id);
       break;
 
     case MessageCodec.MSG_TYPE.CLIENT_CHAT:

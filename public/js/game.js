@@ -17,8 +17,70 @@
     pendingPath: null,
     moveMode: false,
     actionMode: null,
-    combatAnimation: null
+    combatAnimation: null,
+    _pendingRequest: null,
+    _pendingRequestType: null,
+    _requestTimeout: null,
+    _uiLocked: false
   };
+
+  const LOCKABLE_ACTIONS = new Set([
+    MessageCodec.MSG_TYPE.CLIENT_SELECT_UNIT,
+    MessageCodec.MSG_TYPE.CLIENT_DESELECT_UNIT,
+    MessageCodec.MSG_TYPE.CLIENT_MOVE_UNIT,
+    MessageCodec.MSG_TYPE.CLIENT_ATTACK,
+    MessageCodec.MSG_TYPE.CLIENT_HEAL,
+    MessageCodec.MSG_TYPE.CLIENT_WAIT,
+    MessageCodec.MSG_TYPE.CLIENT_END_TURN
+  ]);
+
+  function _acquireUILock(actionType) {
+    if (gameState._uiLocked) {
+      console.warn('[UI LOCK] Blocked action:', actionType,
+        'lock held by:', gameState._pendingRequestType);
+      return false;
+    }
+    if (!LOCKABLE_ACTIONS.has(actionType)) return true;
+
+    gameState._uiLocked = true;
+    gameState._pendingRequestType = actionType;
+    gameState._pendingRequest = Date.now();
+
+    gameState._requestTimeout = setTimeout(() => {
+      console.error('[UI LOCK TIMEOUT] Releasing lock for:', actionType);
+      _releaseUILock(actionType);
+    }, 5000);
+
+    return true;
+  }
+
+  function _releaseUILock(actionType) {
+    if (gameState._pendingRequestType !== actionType) {
+      if (actionType === '__force__') {
+        gameState._uiLocked = false;
+        gameState._pendingRequestType = null;
+        gameState._pendingRequest = null;
+        clearTimeout(gameState._requestTimeout);
+        return;
+      }
+      console.warn('[UI LOCK MISMATCH] expected:', gameState._pendingRequestType,
+        'got:', actionType);
+    }
+    gameState._uiLocked = false;
+    gameState._pendingRequestType = null;
+    gameState._pendingRequest = null;
+    clearTimeout(gameState._requestTimeout);
+  }
+
+  function _sendLocked(message, actionType) {
+    if (!_acquireUILock(actionType)) return false;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(message);
+      return true;
+    }
+    _releaseUILock(actionType);
+    return false;
+  }
 
   let ws = null;
   let canvas = null;
@@ -114,30 +176,37 @@
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_TURN_CHANGE:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_END_TURN);
         handleTurnChange(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_UNIT_SELECTED:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_SELECT_UNIT);
         handleUnitSelected(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_UNIT_DESELECTED:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_DESELECT_UNIT);
         handleUnitDeselected(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_UNIT_MOVED:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_MOVE_UNIT);
         handleUnitMoved(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_COMBAT_RESULT:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_ATTACK);
         handleCombatResult(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_HEAL_RESULT:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_HEAL);
         handleHealResult(msg.payload);
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_UNIT_WAITED:
+        _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_WAIT);
         handleUnitWaited(msg.payload);
         break;
 
@@ -156,6 +225,7 @@
       case MessageCodec.MSG_TYPE.SERVER_ERROR:
         console.error('Server error:', msg.payload);
         addChatMessage('错误', msg.payload.message);
+        _releaseUILock('__force__');
         break;
 
       case MessageCodec.MSG_TYPE.SERVER_GAME_OVER:
@@ -368,6 +438,7 @@
   function handleCanvasClick(e) {
     if (!gameState.isYourTurn) return;
     if (gameState.combatAnimation) return;
+    if (gameState._uiLocked) return;
 
     const rect = canvas.getBoundingClientRect();
     const scaleX = canvas.width / rect.width;
@@ -384,6 +455,10 @@
       const inRange = gameState.movableRange.some(t => t.x === x && t.y === y);
       if (inRange) {
         const selectedUnit = gameState.units.find(u => u.id === gameState.selectedUnitId);
+        if (selectedUnit && selectedUnit.hasMoved) {
+          console.warn('[CHEAT BLOCKED] Unit already moved, ignoring move click');
+          return;
+        }
         const pathResult = GridSystem.findPath(
           _gridToSystemFormat(),
           selectedUnit.x, selectedUnit.y,
@@ -391,9 +466,11 @@
           selectedUnit.move,
           gameState.units.filter(u => u.isAlive)
         );
-        if (pathResult && ws) {
-          ws.send(MessageCodec.buildClientMoveUnit(gameState.selectedUnitId, pathResult.path));
-          gameState.moveMode = false;
+        if (pathResult) {
+          const msg = MessageCodec.buildClientMoveUnit(gameState.selectedUnitId, pathResult.path);
+          if (_sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_MOVE_UNIT)) {
+            gameState.moveMode = false;
+          }
           return;
         }
       }
@@ -402,9 +479,11 @@
     if (gameState.actionMode === 'attack' && gameState.selectedUnitId) {
       if (clickedUnit && clickedUnit.team !== gameState.yourTeam) {
         const inRange = gameState.attackRange.some(t => t.x === x && t.y === y);
-        if (inRange && ws) {
-          ws.send(MessageCodec.buildClientAttack(gameState.selectedUnitId, clickedUnit.id));
-          gameState.actionMode = null;
+        if (inRange) {
+          const msg = MessageCodec.buildClientAttack(gameState.selectedUnitId, clickedUnit.id);
+          if (_sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_ATTACK)) {
+            gameState.actionMode = null;
+          }
           return;
         }
       }
@@ -413,22 +492,25 @@
     if (gameState.actionMode === 'heal' && gameState.selectedUnitId) {
       if (clickedUnit && clickedUnit.team === gameState.yourTeam && clickedUnit.currentHp < clickedUnit.maxHp) {
         const inRange = gameState.healRange.some(t => t.x === x && t.y === y);
-        if (inRange && ws) {
-          ws.send(MessageCodec.buildClientHeal(gameState.selectedUnitId, clickedUnit.id));
-          gameState.actionMode = null;
+        if (inRange) {
+          const msg = MessageCodec.buildClientHeal(gameState.selectedUnitId, clickedUnit.id);
+          if (_sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_HEAL)) {
+            gameState.actionMode = null;
+          }
           return;
         }
       }
     }
 
-    if (clickedUnit && clickedUnit.team === gameState.yourTeam && !clickedUnit.hasActed) {
-      if (ws) {
-        ws.send(MessageCodec.buildClientSelectUnit(clickedUnit.id));
+    if (clickedUnit && clickedUnit.team === gameState.yourTeam) {
+      if (clickedUnit.hasMoved && clickedUnit.hasActed) {
+        addChatMessage('提示', `${clickedUnit.name}本回合已经行动完毕`);
+        return;
       }
-      return;
-    }
-
-    if (!clickedUnit && gameState.selectedUnitId) {
+      if (gameState.selectedUnitId !== clickedUnit.id) {
+        const msg = MessageCodec.buildClientSelectUnit(clickedUnit.id);
+        _sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_SELECT_UNIT);
+      }
       return;
     }
   }
@@ -444,38 +526,51 @@
   }
 
   function handleRightClick() {
+    if (gameState._uiLocked) return;
+
     if (gameState.moveMode) {
       gameState.moveMode = false;
       gameState.pendingPath = null;
     } else if (gameState.actionMode) {
       gameState.actionMode = null;
-    } else if (gameState.selectedUnitId && ws) {
-      ws.send(MessageCodec.buildClientDeselectUnit());
+    } else if (gameState.selectedUnitId) {
+      const msg = MessageCodec.buildClientDeselectUnit();
+      _sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_DESELECT_UNIT);
     }
     updateUI();
   }
 
   function handleEndTurn() {
     if (!gameState.isYourTurn) return;
-    if (ws) {
-      ws.send(MessageCodec.buildClientEndTurn());
-    }
+    if (gameState._uiLocked) return;
+
+    const msg = MessageCodec.buildClientEndTurn();
+    _sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_END_TURN);
   }
 
   function handleWait() {
     if (!gameState.selectedUnitId) return;
     if (!gameState.isYourTurn) return;
-    if (ws) {
-      ws.send(MessageCodec.buildClientWait(gameState.selectedUnitId));
+    if (gameState._uiLocked) return;
+
+    const unit = gameState.units.find(u => u.id === gameState.selectedUnitId);
+    if (unit && (unit.hasMoved && unit.hasActed)) {
+      console.warn('[CHEAT BLOCKED] Unit already acted, wait ignored');
+      return;
     }
+
+    const msg = MessageCodec.buildClientWait(gameState.selectedUnitId);
+    _sendLocked(msg, MessageCodec.MSG_TYPE.CLIENT_WAIT);
   }
 
   function handleAttackMode() {
     if (!gameState.selectedUnitId) return;
     if (!gameState.isYourTurn) return;
+    if (gameState._uiLocked) return;
 
     const unit = gameState.units.find(u => u.id === gameState.selectedUnitId);
     if (!unit || !unit.equippedWeapon || unit.equippedWeapon.isHeal) return;
+    if (unit.hasActed) return;
 
     gameState.actionMode = 'attack';
     recalculateActionRanges();
@@ -485,9 +580,11 @@
   function handleHealMode() {
     if (!gameState.selectedUnitId) return;
     if (!gameState.isYourTurn) return;
+    if (gameState._uiLocked) return;
 
     const unit = gameState.units.find(u => u.id === gameState.selectedUnitId);
     if (!unit) return;
+    if (unit.hasActed) return;
 
     const hasStaff = unit.inventory.some(w => w.isHeal && w.currentUses > 0);
     if (!hasStaff) return;
@@ -498,6 +595,7 @@
   }
 
   function handleCancelAction() {
+    if (gameState._uiLocked) return;
     gameState.actionMode = null;
     gameState.moveMode = false;
     gameState.pendingPath = null;
@@ -594,8 +692,15 @@
     document.getElementById('teamInfo').textContent =
       `你的阵营: ${gameState.yourTeam === 'player' ? '蓝方' : '红方'}`;
 
+    const canvasContainer = document.getElementById('canvasContainer');
+    if (gameState._uiLocked) {
+      canvasContainer.classList.add('ui-locked');
+    } else {
+      canvasContainer.classList.remove('ui-locked');
+    }
+
     const endBtn = document.getElementById('endTurnBtn');
-    endBtn.disabled = !gameState.isYourTurn;
+    endBtn.disabled = !gameState.isYourTurn || gameState._uiLocked;
 
     const selectedUnit = gameState.units.find(u => u.id === gameState.selectedUnitId);
     const unitPanel = document.getElementById('unitPanel');
@@ -631,13 +736,17 @@
         ` : ''}
       `;
 
-      document.getElementById('waitBtn').style.display = 'inline-block';
-      document.getElementById('cancelBtn').style.display = 'inline-block';
+      const waitBtn = document.getElementById('waitBtn');
+      const cancelBtn = document.getElementById('cancelBtn');
+      waitBtn.style.display = 'inline-block';
+      waitBtn.disabled = gameState._uiLocked || (selectedUnit.hasMoved && selectedUnit.hasActed);
+      cancelBtn.style.display = 'inline-block';
+      cancelBtn.disabled = gameState._uiLocked;
 
       const attackBtn = document.getElementById('attackBtn');
       if (selectedUnit.equippedWeapon && !selectedUnit.equippedWeapon.isHeal && !selectedUnit.hasActed) {
         attackBtn.style.display = 'inline-block';
-        attackBtn.disabled = gameState.actionMode === 'attack';
+        attackBtn.disabled = gameState._uiLocked || gameState.actionMode === 'attack';
       } else {
         attackBtn.style.display = 'none';
       }
@@ -646,7 +755,7 @@
       const hasStaff = selectedUnit.inventory.some(w => w.isHeal && w.currentUses > 0);
       if (hasStaff && !selectedUnit.hasActed) {
         healBtn.style.display = 'inline-block';
-        healBtn.disabled = gameState.actionMode === 'heal';
+        healBtn.disabled = gameState._uiLocked || gameState.actionMode === 'heal';
       } else {
         healBtn.style.display = 'none';
       }

@@ -209,6 +209,38 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
+  position: relative;
+  transition: filter 0.3s, border-color 0.3s;
+}
+
+.canvas-container.ui-locked {
+  filter: brightness(0.7) saturate(0.5);
+  border-color: #ff9800;
+  cursor: wait;
+  pointer-events: none;
+}
+
+.canvas-container.ui-locked::after {
+  content: '操作处理中...';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(255, 152, 0, 0.9);
+  color: white;
+  padding: 12px 24px;
+  border-radius: 8px;
+  font-weight: bold;
+  font-size: 16px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  animation: pulse 1.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.85; transform: translate(-50%, -50%) scale(1); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
 }
 
 #gameCanvas {
