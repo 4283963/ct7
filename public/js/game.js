@@ -18,6 +18,7 @@
     moveMode: false,
     actionMode: null,
     combatAnimation: null,
+    currentWeather: 'sunny',
     _pendingRequest: null,
     _pendingRequestType: null,
     _requestTimeout: null,
@@ -180,6 +181,10 @@
         handleTurnChange(msg.payload);
         break;
 
+      case MessageCodec.MSG_TYPE.SERVER_WEATHER_CHANGE:
+        handleWeatherChange(msg.payload);
+        break;
+
       case MessageCodec.MSG_TYPE.SERVER_UNIT_SELECTED:
         _releaseUILock(MessageCodec.MSG_TYPE.CLIENT_SELECT_UNIT);
         handleUnitSelected(msg.payload);
@@ -243,7 +248,17 @@
     gameState.yourTeam = payload.yourTeam;
     gameState.isYourTurn = payload.isYourTurn;
     gameState.selectedUnitId = payload.turnState.selectedUnitId;
+    if (payload.turnState && payload.turnState.weather) {
+      gameState.currentWeather = payload.turnState.weather;
+    }
 
+    updateUI();
+    recalculateRanges();
+  }
+
+  function handleWeatherChange(payload) {
+    gameState.currentWeather = payload.weatherId;
+    addChatMessage('系统', `天气变化：${payload.weatherName} - ${payload.description}`);
     updateUI();
     recalculateRanges();
   }
@@ -459,12 +474,14 @@
           console.warn('[CHEAT BLOCKED] Unit already moved, ignoring move click');
           return;
         }
+        const effectiveMove = WeatherSystem ? WeatherSystem.getEffectiveMove(selectedUnit, gameState.currentWeather) : selectedUnit.move;
         const pathResult = GridSystem.findPath(
           _gridToSystemFormat(),
           selectedUnit.x, selectedUnit.y,
           x, y,
-          selectedUnit.move,
-          gameState.units.filter(u => u.isAlive)
+          effectiveMove,
+          gameState.units.filter(u => u.isAlive),
+          selectedUnit.classId
         );
         if (pathResult) {
           const msg = MessageCodec.buildClientMoveUnit(gameState.selectedUnitId, pathResult.path);
@@ -523,6 +540,54 @@
     const y = Math.floor((e.clientY - rect.top) * scaleY / TILE_SIZE);
 
     gameState.hoveredTile = { x, y };
+
+    if (gameState.grid && x >= 0 && x < gameState.grid.width && y >= 0 && y < gameState.grid.height) {
+      const tile = gameState.grid.tiles[y][x];
+      const terrain = GridSystem.TERRAIN[tile.terrainId.toUpperCase()] || GridSystem.TERRAIN.PLAIN;
+      const terrainInfo = document.getElementById('terrainInfo');
+
+      const unitOnTile = gameState.units.find(u => u.x === x && u.y === y && u.isAlive);
+      let classBonusHtml = '';
+      if (unitOnTile && GridSystem.getTerrainBonusForClass) {
+        const bonus = GridSystem.getTerrainBonusForClass(terrain.id, unitOnTile.classId);
+        classBonusHtml = `
+          <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #0f3460;">
+            <strong>${unitOnTile.name}的加成：</strong>
+            <div>防御: ${bonus.defBonus > 0 ? '+' : ''}${bonus.defBonus}</div>
+            <div>闪避: ${bonus.avoidBonus > 0 ? '+' : ''}${bonus.avoidBonus}</div>
+          </div>
+        `;
+      }
+
+      let weatherEffectHtml = '';
+      if (WeatherSystem && unitOnTile) {
+        const effects = WeatherSystem.getClassWeatherEffects(unitOnTile.classId, gameState.currentWeather);
+        const hasEffect = effects.moveMod !== 0 || effects.hitMod !== 0 || effects.avoidMod !== 0 ||
+                          effects.speedMod !== 0 || effects.rangeMod !== 0;
+        if (hasEffect) {
+          const weather = WeatherSystem.getWeatherById(gameState.currentWeather);
+          weatherEffectHtml = `
+            <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #0f3460;">
+              <strong>${weather.icon} ${weather.name}影响：</strong>
+              ${effects.moveMod !== 0 ? `<div>移动: ${effects.moveMod > 0 ? '+' : ''}${effects.moveMod}</div>` : ''}
+              ${effects.hitMod !== 0 ? `<div>命中: ${effects.hitMod > 0 ? '+' : ''}${effects.hitMod}</div>` : ''}
+              ${effects.avoidMod !== 0 ? `<div>闪避: ${effects.avoidMod > 0 ? '+' : ''}${effects.avoidMod}</div>` : ''}
+              ${effects.speedMod !== 0 ? `<div>速度: ${effects.speedMod > 0 ? '+' : ''}${effects.speedMod}</div>` : ''}
+              ${effects.rangeMod !== 0 ? `<div>射程: ${effects.rangeMod > 0 ? '+' : ''}${effects.rangeMod}</div>` : ''}
+            </div>
+          `;
+        }
+      }
+
+      terrainInfo.innerHTML = `
+        <div><strong>${terrain.name}</strong></div>
+        <div>移动消耗: ${terrain.moveCost}</div>
+        <div>防御加成: +${terrain.defBonus}</div>
+        <div>闪避加成: +${terrain.avoidBonus}</div>
+        ${classBonusHtml}
+        ${weatherEffectHtml}
+      `;
+    }
   }
 
   function handleRightClick() {
@@ -613,11 +678,13 @@
     const unit = gameState.units.find(u => u.id === gameState.selectedUnitId);
     if (!unit) return;
 
-    if (!unit.hasMoved) {
+    if (!unit.hasMoved && WeatherSystem) {
       const grid = _gridToSystemFormat();
+      const effectiveMove = WeatherSystem.getEffectiveMove(unit, gameState.currentWeather);
       gameState.movableRange = GridSystem.getMovableRange(
-        grid, unit.x, unit.y, unit.move,
-        gameState.units.filter(u => u.isAlive)
+        grid, unit.x, unit.y, effectiveMove,
+        gameState.units.filter(u => u.isAlive),
+        unit.classId
       );
       gameState.moveMode = true;
     } else {
@@ -640,22 +707,28 @@
     gameState.attackRange = [];
     gameState.healRange = [];
 
+    const rangeMod = WeatherSystem ? WeatherSystem.getRangeModifier(unit.classId, gameState.currentWeather) : 0;
+
     if (unit.equippedWeapon && !unit.equippedWeapon.isHeal) {
+      const effectiveMinRange = Math.max(1, unit.equippedWeapon.minRange + rangeMod);
+      const effectiveMaxRange = Math.max(1, unit.equippedWeapon.maxRange + rangeMod);
       gameState.attackRange = GridSystem.getAttackRange(
         _gridToSystemFormat(),
         unit.x, unit.y,
-        unit.equippedWeapon.minRange,
-        unit.equippedWeapon.maxRange
+        effectiveMinRange,
+        effectiveMaxRange
       );
     }
 
     const healStaff = unit.inventory.find(w => w.isHeal && w.currentUses > 0);
     if (healStaff) {
+      const effectiveMinRange = Math.max(1, healStaff.minRange + rangeMod);
+      const effectiveMaxRange = Math.max(1, healStaff.maxRange + rangeMod);
       gameState.healRange = GridSystem.getAttackRange(
         _gridToSystemFormat(),
         unit.x, unit.y,
-        healStaff.minRange,
-        healStaff.maxRange
+        effectiveMinRange,
+        effectiveMaxRange
       );
     }
   }
@@ -691,6 +764,15 @@
 
     document.getElementById('teamInfo').textContent =
       `你的阵营: ${gameState.yourTeam === 'player' ? '蓝方' : '红方'}`;
+
+    if (WeatherSystem) {
+      const weather = WeatherSystem.getWeatherById(gameState.currentWeather);
+      const weatherInfoEl = document.getElementById('weatherInfo');
+      weatherInfoEl.textContent = `${weather.icon} 天气：${weather.name} - ${weather.description}`;
+      weatherInfoEl.style.color = weather.color;
+      weatherInfoEl.style.borderColor = weather.color + '4d';
+      weatherInfoEl.style.background = weather.color + '1a';
+    }
 
     const canvasContainer = document.getElementById('canvasContainer');
     if (gameState._uiLocked) {

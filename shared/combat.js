@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./grid'), require('./weather'));
   } else {
-    root.CombatSystem = factory();
+    root.CombatSystem = factory(root.GridSystem, root.WeatherSystem);
   }
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (GridSystem, WeatherSystem) {
 
   const UNIT_CLASSES = {
     LORD: {
@@ -260,10 +260,12 @@
     return stat + unit.equippedWeapon.mt;
   }
 
-  function getEffectiveDefense(defender, isMagic, terrain) {
+  function getEffectiveDefense(defender, isMagic, terrain, weatherId) {
     const stat = isMagic ? defender.stats.res : defender.stats.def;
     let bonus = 0;
-    if (terrain && terrain.defBonus && !isMagic) {
+    if (terrain && GridSystem && GridSystem.getEffectiveDefBonus) {
+      bonus = GridSystem.getEffectiveDefBonus(terrain, defender.classId, isMagic);
+    } else if (terrain && terrain.defBonus && !isMagic) {
       bonus = terrain.defBonus;
     }
     return stat + bonus;
@@ -285,15 +287,30 @@
     return { mt: 0, hit: 0 };
   }
 
-  function getHitRate(attacker, defender, terrain) {
+  function getHitRate(attacker, defender, terrain, weatherId) {
     if (!attacker.equippedWeapon) return 0;
     const weapon = attacker.equippedWeapon;
     let hit = weapon.hit;
     hit += (attacker.stats.skl * 2) + (attacker.stats.luk * 0.5);
     hit -= (defender.stats.spd * 2) + (defender.stats.luk * 1);
-    if (terrain && terrain.avoidBonus) {
-      hit -= terrain.avoidBonus;
+
+    if (terrain) {
+      let avoidBonus = 0;
+      if (GridSystem && GridSystem.getEffectiveAvoidBonus) {
+        avoidBonus = GridSystem.getEffectiveAvoidBonus(terrain, defender.classId);
+      } else if (terrain.avoidBonus) {
+        avoidBonus = terrain.avoidBonus;
+      }
+      hit -= avoidBonus;
     }
+
+    if (weatherId && WeatherSystem) {
+      const attackerHitMod = WeatherSystem.getHitModifier(attacker.classId, weatherId);
+      const defenderAvoidMod = WeatherSystem.getAvoidModifier(defender.classId, weatherId);
+      hit += attackerHitMod;
+      hit -= defenderAvoidMod;
+    }
+
     const defenderWeapon = defender.equippedWeapon;
     const wtBonus = getWeaponTriangleBonus(weapon, defenderWeapon);
     hit += wtBonus.hit;
@@ -308,17 +325,25 @@
     return Math.max(0, Math.min(100, crit));
   }
 
-  function calculateBaseDamage(attacker, defender, isMagic, terrain) {
+  function calculateBaseDamage(attacker, defender, isMagic, terrain, weatherId) {
     const attack = getEffectiveAttack(attacker, isMagic);
-    const defense = getEffectiveDefense(defender, isMagic, terrain);
+    const defense = getEffectiveDefense(defender, isMagic, terrain, weatherId);
     const weapon = attacker.equippedWeapon;
     const defenderWeapon = defender.equippedWeapon;
     const wtBonus = getWeaponTriangleBonus(weapon, defenderWeapon);
 
     let damage = attack - defense + wtBonus.mt;
+
+    let atkSpd = attacker.stats.spd;
+    let defSpd = defender.stats.spd;
+    if (weatherId && WeatherSystem) {
+      atkSpd += WeatherSystem.getSpeedModifier(attacker.classId, weatherId);
+      defSpd += WeatherSystem.getSpeedModifier(defender.classId, weatherId);
+    }
+
     const attackerWt = weapon ? weapon.weight : 0;
     const defenderWt = defenderWeapon ? defenderWeapon.weight : 0;
-    const atkSpeedDiff = (attacker.stats.spd - attackerWt) - (defender.stats.spd - defenderWt);
+    const atkSpeedDiff = (atkSpd - attackerWt) - (defSpd - defenderWt);
 
     return {
       damage: Math.max(0, Math.floor(damage)),
@@ -337,7 +362,7 @@
     return roll < critRate;
   }
 
-  function simulateCombat(attacker, defender, defenderTerrain, rng) {
+  function simulateCombat(attacker, defender, defenderTerrain, rng, weatherId) {
     const results = [];
     const attackerCopy = JSON.parse(JSON.stringify(attacker));
     const defenderCopy = JSON.parse(JSON.stringify(defender));
@@ -353,7 +378,7 @@
 
     const isMagic = attackerCopy.equippedWeapon.type === 'tome';
 
-    const firstHit = _performAttack(attackerCopy, defenderCopy, defenderTerrain, isMagic, rng);
+    const firstHit = _performAttack(attackerCopy, defenderCopy, defenderTerrain, isMagic, rng, weatherId);
     results.push({ attacker: true, ...firstHit });
     defenderCopy.currentHp = Math.max(0, defenderCopy.currentHp - firstHit.totalDamage);
 
@@ -366,13 +391,13 @@
     canCounter = canCounter && counterInRange && !defenderCopy.equippedWeapon.isHeal;
 
     if (canCounter) {
-      const counterHit = _performAttack(defenderCopy, attackerCopy, null, counterIsMagic, rng);
+      const counterHit = _performAttack(defenderCopy, attackerCopy, null, counterIsMagic, rng, weatherId);
       results.push({ attacker: false, ...counterHit });
       attackerCopy.currentHp = Math.max(0, attackerCopy.currentHp - counterHit.totalDamage);
 
       const counterDouble = counterHit.canDouble && attackerCopy.currentHp > 0;
       if (counterDouble) {
-        const counterHit2 = _performAttack(defenderCopy, attackerCopy, null, counterIsMagic, rng);
+        const counterHit2 = _performAttack(defenderCopy, attackerCopy, null, counterIsMagic, rng, weatherId);
         results.push({ attacker: false, followUp: true, ...counterHit2 });
         attackerCopy.currentHp = Math.max(0, attackerCopy.currentHp - counterHit2.totalDamage);
       }
@@ -380,7 +405,7 @@
 
     const followUp = firstHit.canDouble && defenderCopy.currentHp > 0;
     if (followUp) {
-      const secondHit = _performAttack(attackerCopy, defenderCopy, defenderTerrain, isMagic, rng);
+      const secondHit = _performAttack(attackerCopy, defenderCopy, defenderTerrain, isMagic, rng, weatherId);
       results.push({ attacker: true, followUp: true, ...secondHit });
       defenderCopy.currentHp = Math.max(0, defenderCopy.currentHp - secondHit.totalDamage);
     }
@@ -393,10 +418,10 @@
     };
   }
 
-  function _performAttack(attacker, defender, defenderTerrain, isMagic, rng) {
-    const hitRate = getHitRate(attacker, defender, defenderTerrain);
+  function _performAttack(attacker, defender, defenderTerrain, isMagic, rng, weatherId) {
+    const hitRate = getHitRate(attacker, defender, defenderTerrain, weatherId);
     const critRate = getCritRate(attacker, defender);
-    const baseCalc = calculateBaseDamage(attacker, defender, isMagic, defenderTerrain);
+    const baseCalc = calculateBaseDamage(attacker, defender, isMagic, defenderTerrain, weatherId);
 
     const hit = resolveHit(hitRate, rng);
     let damage = 0;

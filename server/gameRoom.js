@@ -1,6 +1,7 @@
 const GridSystem = require('../shared/grid.js');
 const CombatSystem = require('../shared/combat.js');
 const TurnState = require('../shared/turnState.js');
+const WeatherSystem = require('../shared/weather.js');
 
 let _roomIdCounter = 0;
 
@@ -321,8 +322,9 @@ function handleMoveUnit(room, playerId, unitId, path, msgId) {
       room.grid,
       unit.x, unit.y,
       endPos.x, endPos.y,
-      unit.move,
-      room.units.filter(u => u.isAlive)
+      WeatherSystem.getEffectiveMove(unit, room.turnState.weather),
+      room.units.filter(u => u.isAlive),
+      unit.classId
     );
 
     if (!findResult) {
@@ -410,14 +412,19 @@ function handleAttack(room, playerId, attackerId, targetId, msgId) {
       { x: target.x, y: target.y }
     );
     const weapon = attacker.equippedWeapon;
-    if (dist < weapon.minRange || dist > weapon.maxRange) {
+    const rangeMod = WeatherSystem.getRangeModifier(attacker.classId, room.turnState.weather);
+    const effectiveMinRange = Math.max(1, weapon.minRange + rangeMod);
+    const effectiveMaxRange = Math.max(1, weapon.maxRange + rangeMod);
+    if (dist < effectiveMinRange || dist > effectiveMaxRange) {
       return { success: false, error: 'Target out of attack range' };
     }
 
     const targetTile = GridSystem.getTile(room.grid, target.x, target.y);
     const targetTerrain = targetTile ? targetTile.terrain : null;
 
-    const combatResult = CombatSystem.simulateCombat(attacker, target, targetTerrain);
+    const combatResult = CombatSystem.simulateCombat(
+      attacker, target, targetTerrain, null, room.turnState.weather
+    );
 
     const newAttacker = combatResult.attacker;
     const newDefender = combatResult.defender;
@@ -519,7 +526,10 @@ function handleHeal(room, playerId, healerId, targetId, msgId) {
       { x: healer.x, y: healer.y },
       { x: target.x, y: target.y }
     );
-    if (dist < staffWeapon.minRange || dist > staffWeapon.maxRange) {
+    const rangeMod = WeatherSystem.getRangeModifier(healer.classId, room.turnState.weather);
+    const effectiveMinRange = Math.max(1, staffWeapon.minRange + rangeMod);
+    const effectiveMaxRange = Math.max(1, staffWeapon.maxRange + rangeMod);
+    if (dist < effectiveMinRange || dist > effectiveMaxRange) {
       return { success: false, error: 'Target out of heal range' };
     }
 
@@ -666,15 +676,23 @@ function _simpleEnemyAI(room, enemy) {
 
   if (!nearestTarget) return null;
 
+  const weather = room.turnState.weather;
   const weapon = enemy.equippedWeapon;
-  if (weapon && !weapon.isHeal &&
-      nearestDist >= weapon.minRange && nearestDist <= weapon.maxRange) {
-    return { type: 'attack', attacker: enemy, target: nearestTarget };
+
+  if (weapon && !weapon.isHeal) {
+    const rangeMod = WeatherSystem.getRangeModifier(enemy.classId, weather);
+    const effectiveMinRange = Math.max(1, weapon.minRange + rangeMod);
+    const effectiveMaxRange = Math.max(1, weapon.maxRange + rangeMod);
+    if (nearestDist >= effectiveMinRange && nearestDist <= effectiveMaxRange) {
+      return { type: 'attack', attacker: enemy, target: nearestTarget };
+    }
   }
 
+  const effectiveMove = WeatherSystem.getEffectiveMove(enemy, weather);
   const movable = GridSystem.getMovableRange(
-    room.grid, enemy.x, enemy.y, enemy.move,
-    room.units.filter(u => u.isAlive)
+    room.grid, enemy.x, enemy.y, effectiveMove,
+    room.units.filter(u => u.isAlive),
+    enemy.classId
   );
 
   let bestMove = null;
@@ -691,7 +709,8 @@ function _simpleEnemyAI(room, enemy) {
   if (bestMove) {
     const pathResult = GridSystem.findPath(
       room.grid, enemy.x, enemy.y, bestMove.x, bestMove.y,
-      enemy.move, room.units.filter(u => u.isAlive)
+      effectiveMove, room.units.filter(u => u.isAlive),
+      enemy.classId
     );
 
     if (pathResult) {
@@ -704,31 +723,37 @@ function _simpleEnemyAI(room, enemy) {
         { x: nearestTarget.x, y: nearestTarget.y }
       );
 
-      if (weapon && !weapon.isHeal &&
-          newDist >= weapon.minRange && newDist <= weapon.maxRange) {
-        const targetTile = GridSystem.getTile(room.grid, nearestTarget.x, nearestTarget.y);
-        const targetTerrain = targetTile ? targetTile.terrain : null;
-        const combatResult = CombatSystem.simulateCombat(enemy, nearestTarget, targetTerrain);
+      if (weapon && !weapon.isHeal) {
+        const rangeMod = WeatherSystem.getRangeModifier(enemy.classId, weather);
+        const effectiveMinRange = Math.max(1, weapon.minRange + rangeMod);
+        const effectiveMaxRange = Math.max(1, weapon.maxRange + rangeMod);
+        if (newDist >= effectiveMinRange && newDist <= effectiveMaxRange) {
+          const targetTile = GridSystem.getTile(room.grid, nearestTarget.x, nearestTarget.y);
+          const targetTerrain = targetTile ? targetTile.terrain : null;
+          const combatResult = CombatSystem.simulateCombat(
+            enemy, nearestTarget, targetTerrain, null, weather
+          );
 
-        Object.assign(enemy, combatResult.attacker);
-        Object.assign(nearestTarget, combatResult.defender);
+          Object.assign(enemy, combatResult.attacker);
+          Object.assign(nearestTarget, combatResult.defender);
 
-        enemy.hasActed = true;
+          enemy.hasActed = true;
 
-        if (nearestTarget.currentHp <= 0) {
-          nearestTarget.isAlive = false;
+          if (nearestTarget.currentHp <= 0) {
+            nearestTarget.isAlive = false;
+          }
+          if (enemy.currentHp <= 0) {
+            enemy.isAlive = false;
+          }
+
+          return {
+            type: 'move_and_attack',
+            unit: enemy,
+            path: pathResult.path,
+            target: nearestTarget,
+            combat: combatResult
+          };
         }
-        if (enemy.currentHp <= 0) {
-          enemy.isAlive = false;
-        }
-
-        return {
-          type: 'move_and_attack',
-          unit: enemy,
-          path: pathResult.path,
-          target: nearestTarget,
-          combat: combatResult
-        };
       }
 
       return { type: 'move', unit: enemy, path: pathResult.path };
@@ -831,7 +856,8 @@ function getRoomStateForClient(room, playerId) {
       currentTeam: room.turnState.currentTeam,
       turnNumber: room.turnState.turnNumber,
       selectedUnitId: room.turnState.selectedUnitId,
-      winner: room.turnState.winner || null
+      winner: room.turnState.winner || null,
+      weather: room.turnState.weather
     },
     yourTeam: getPlayerTeam(room, playerId),
     isYourTurn: isCurrentPlayerTurn(room, playerId)

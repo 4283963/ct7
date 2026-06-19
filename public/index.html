@@ -12,6 +12,7 @@
       <h1>⚔️ 战术战棋 ⚔️</h1>
       <div id="turnInfo" class="turn-info">等待游戏开始...</div>
       <div id="teamInfo" class="team-info"></div>
+      <div id="weatherInfo" class="weather-info">☀️ 天气：晴朗</div>
     </header>
 
     <div id="lobbyPanel" class="lobby-panel">
@@ -48,6 +49,11 @@
           <div id="unitPanel" class="unit-panel" style="display: none;">
           </div>
 
+          <div id="terrainPanel" class="terrain-panel">
+            <h4>🗺️ 地形信息</h4>
+            <div id="terrainInfo">将鼠标移到地图上查看地形效果</div>
+          </div>
+
           <div class="chat-panel">
             <h3>聊天</h3>
             <div id="chatLog" class="chat-log"></div>
@@ -64,6 +70,7 @@
   </div>
 
   <script src="/shared/grid.js"></script>
+  <script src="/shared/weather.js"></script>
   <script src="/shared/combat.js"></script>
   <script src="/shared/turnState.js"></script>
   <script src="/shared/messageCodec.js"></script>

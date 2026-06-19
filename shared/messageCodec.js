@@ -21,6 +21,7 @@
     SERVER_ROOM_STATE: 'server_room_state',
     SERVER_GAME_START: 'server_game_start',
     SERVER_TURN_CHANGE: 'server_turn_change',
+    SERVER_WEATHER_CHANGE: 'server_weather_change',
     SERVER_UNIT_SELECTED: 'server_unit_selected',
     SERVER_UNIT_DESELECTED: 'server_unit_deselected',
     SERVER_UNIT_MOVED: 'server_unit_moved',
@@ -219,6 +220,15 @@
     });
   }
 
+  function buildServerWeatherChange(weatherId, weatherName, description, turnNumber) {
+    return encode(MSG_TYPE.SERVER_WEATHER_CHANGE, {
+      weatherId: weatherId,
+      weatherName: weatherName,
+      description: description,
+      turnNumber: turnNumber
+    });
+  }
+
   function buildServerPing() {
     return encode(MSG_TYPE.SERVER_PING, {
       timestamp: Date.now()
@@ -256,6 +266,7 @@
     buildServerRoomState,
     buildServerGameStart,
     buildServerTurnChange,
+    buildServerWeatherChange,
     buildServerUnitSelected,
     buildServerUnitDeselected,
     buildServerUnitMoved,

@@ -14,6 +14,76 @@
     FORT: { id: 'fort', name: '堡垒', moveCost: 1, defBonus: 3, avoidBonus: 20, color: '#bcaaa4' }
   };
 
+  const TERRAIN_CLASS_ADAPTATION = {
+    plain: {
+      lord: { defBonus: 0, avoidBonus: 0, moveCost: 1 },
+      knight: { defBonus: 0, avoidBonus: 0, moveCost: 1 },
+      archer: { defBonus: 0, avoidBonus: 0, moveCost: 1 },
+      mage: { defBonus: 0, avoidBonus: 0, moveCost: 1 },
+      healer: { defBonus: 0, avoidBonus: 0, moveCost: 1 },
+      mercenary: { defBonus: 0, avoidBonus: 0, moveCost: 1 }
+    },
+    forest: {
+      lord: { defBonus: 1, avoidBonus: 10, moveCost: 2 },
+      knight: { defBonus: 1, avoidBonus: 10, moveCost: 3 },
+      archer: { defBonus: 2, avoidBonus: 30, moveCost: 2 },
+      mage: { defBonus: 1, avoidBonus: 15, moveCost: 2 },
+      healer: { defBonus: 1, avoidBonus: 15, moveCost: 2 },
+      mercenary: { defBonus: 2, avoidBonus: 25, moveCost: 2 }
+    },
+    mountain: {
+      lord: { defBonus: 3, avoidBonus: 20, moveCost: 3 },
+      knight: { defBonus: 2, avoidBonus: 15, moveCost: 5 },
+      archer: { defBonus: 4, avoidBonus: 40, moveCost: 3 },
+      mage: { defBonus: 2, avoidBonus: 20, moveCost: 3 },
+      healer: { defBonus: 2, avoidBonus: 20, moveCost: 3 },
+      mercenary: { defBonus: 3, avoidBonus: 30, moveCost: 3 }
+    },
+    water: {
+      lord: { defBonus: 0, avoidBonus: 0, moveCost: 99 },
+      knight: { defBonus: 0, avoidBonus: 0, moveCost: 99 },
+      archer: { defBonus: 0, avoidBonus: 0, moveCost: 99 },
+      mage: { defBonus: 0, avoidBonus: 0, moveCost: 99 },
+      healer: { defBonus: 0, avoidBonus: 0, moveCost: 99 },
+      mercenary: { defBonus: 0, avoidBonus: 0, moveCost: 99 }
+    },
+    fort: {
+      lord: { defBonus: 4, avoidBonus: 25, moveCost: 1 },
+      knight: { defBonus: 5, avoidBonus: 20, moveCost: 1 },
+      archer: { defBonus: 3, avoidBonus: 30, moveCost: 1 },
+      mage: { defBonus: 3, avoidBonus: 20, moveCost: 1 },
+      healer: { defBonus: 3, avoidBonus: 20, moveCost: 1 },
+      mercenary: { defBonus: 4, avoidBonus: 25, moveCost: 1 }
+    }
+  };
+
+  function getTerrainBonusForClass(terrainId, classId) {
+    const terrain = TERRAIN_CLASS_ADAPTATION[terrainId];
+    if (!terrain) return { defBonus: 0, avoidBonus: 0, moveCost: 1 };
+    const classBonus = terrain[classId];
+    if (!classBonus) return { defBonus: 0, avoidBonus: 0, moveCost: 1 };
+    return { ...classBonus };
+  }
+
+  function getEffectiveMoveCost(terrain, unitClassId) {
+    if (!unitClassId) return terrain.moveCost;
+    const bonus = getTerrainBonusForClass(terrain.id, unitClassId);
+    return bonus.moveCost;
+  }
+
+  function getEffectiveDefBonus(terrain, unitClassId, isMagic) {
+    if (isMagic) return 0;
+    if (!unitClassId) return terrain.defBonus;
+    const bonus = getTerrainBonusForClass(terrain.id, unitClassId);
+    return bonus.defBonus;
+  }
+
+  function getEffectiveAvoidBonus(terrain, unitClassId) {
+    if (!unitClassId) return terrain.avoidBonus;
+    const bonus = getTerrainBonusForClass(terrain.id, unitClassId);
+    return bonus.avoidBonus;
+  }
+
   const DIRECTIONS = [
     { x: 0, y: -1 },
     { x: 1, y: 0 },
@@ -95,7 +165,7 @@
     return neighbors;
   }
 
-  function getMovableRange(grid, startX, startY, movePoints, units) {
+  function getMovableRange(grid, startX, startY, movePoints, units, unitClassId) {
     const visited = new Map();
     const queue = [{ x: startX, y: startY, cost: 0 }];
     visited.set(coordKey({ x: startX, y: startY }), 0);
@@ -118,7 +188,7 @@
       const neighbors = getNeighbors(grid, current.x, current.y);
       for (const neighbor of neighbors) {
         const nKey = coordKey(neighbor);
-        const moveCost = neighbor.terrain.moveCost;
+        const moveCost = getEffectiveMoveCost(neighbor.terrain, unitClassId);
         const newCost = current.cost + moveCost;
 
         if (newCost > movePoints) continue;
@@ -139,8 +209,8 @@
     return result;
   }
 
-  function findPath(grid, startX, startY, endX, endY, movePoints, units) {
-    const movable = getMovableRange(grid, startX, startY, movePoints, units);
+  function findPath(grid, startX, startY, endX, endY, movePoints, units, unitClassId) {
+    const movable = getMovableRange(grid, startX, startY, movePoints, units, unitClassId);
     const endKey = coordKey({ x: endX, y: endY });
     const movableMap = new Map();
     for (const tile of movable) {
@@ -183,7 +253,7 @@
         const nKey = coordKey(neighbor);
         if (!movableMap.has(nKey)) continue;
 
-        const newCost = costSoFar.get(currentKey) + neighbor.terrain.moveCost;
+        const newCost = costSoFar.get(currentKey) + getEffectiveMoveCost(neighbor.terrain, unitClassId);
         if (!costSoFar.has(nKey) || newCost < costSoFar.get(nKey)) {
           costSoFar.set(nKey, newCost);
           const priority = newCost + manhattanDistance(neighbor, { x: endX, y: endY });
@@ -213,6 +283,7 @@
 
   return {
     TERRAIN,
+    TERRAIN_CLASS_ADAPTATION,
     DIRECTIONS,
     createCoord,
     coordEquals,
@@ -224,6 +295,10 @@
     setTerrain,
     isInBounds,
     getNeighbors,
+    getTerrainBonusForClass,
+    getEffectiveMoveCost,
+    getEffectiveDefBonus,
+    getEffectiveAvoidBonus,
     getMovableRange,
     findPath,
     getAttackRange

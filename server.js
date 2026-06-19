@@ -5,6 +5,7 @@ const WebSocket = require('ws');
 
 const MessageCodec = require('./shared/messageCodec.js');
 const GameRoom = require('./server/gameRoom.js');
+const WeatherSystem = require('./shared/weather.js');
 
 const PORT = process.env.PORT || 8080;
 
@@ -348,11 +349,23 @@ function runEnemyTurn(room) {
   setTimeout(() => {
     if (!rooms.has(room.id)) return;
 
+    const oldWeather = room.turnState.weather;
     const result = GameRoom.finishEnemyTurn(room);
+    const newWeather = room.turnState.weather;
 
     if (result.gameOver) {
       broadcastToRoom(room.id, MessageCodec.buildServerGameOver(result.winner));
       return;
+    }
+
+    if (oldWeather !== newWeather) {
+      const weatherInfo = WeatherSystem.getWeatherById(newWeather);
+      broadcastToRoom(room.id, MessageCodec.buildServerWeatherChange(
+        newWeather,
+        weatherInfo.name,
+        weatherInfo.description,
+        room.turnState.turnNumber
+      ));
     }
 
     broadcastToRoom(room.id, MessageCodec.buildServerTurnChange(

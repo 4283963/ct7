@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('./weather'));
   } else {
-    root.TurnState = factory();
+    root.TurnState = factory(root.WeatherSystem);
   }
-}(typeof self !== 'undefined' ? self : this, function () {
+}(typeof self !== 'undefined' ? self : this, function (WeatherSystem) {
 
   const PHASE = {
     PLAYER_TURN_START: 'player_turn_start',
@@ -27,6 +27,7 @@
   };
 
   function createTurnState(playerTeamId, enemyTeamId) {
+    const initialWeather = WeatherSystem ? WeatherSystem.getNextWeather(1).id : 'sunny';
     return {
       phase: PHASE.PLAYER_TURN_START,
       currentTeam: playerTeamId,
@@ -37,7 +38,9 @@
       playerTeamId: playerTeamId,
       enemyTeamId: enemyTeamId,
       actionLog: [],
-      winner: null
+      winner: null,
+      weather: initialWeather,
+      lastWeatherChange: 1
     };
   }
 
@@ -232,7 +235,24 @@
     newState.selectedUnitId = null;
     newState.pendingMove = null;
     newState.pendingAction = null;
+
+    if (WeatherSystem && WeatherSystem.shouldWeatherChange(newState.turnNumber)) {
+      const newWeather = WeatherSystem.getNextWeather(newState.turnNumber);
+      newState.weather = newWeather.id;
+      newState.lastWeatherChange = newState.turnNumber;
+      newState.actionLog = newState.actionLog.concat([{
+        turn: newState.turnNumber,
+        type: 'weather_change',
+        weather: newWeather.id,
+        message: `天气变化：${newWeather.name} - ${newWeather.description}`
+      }]);
+    }
+
     return newState;
+  }
+
+  function getCurrentWeather(state) {
+    return state ? state.weather : 'sunny';
   }
 
   function checkGameOver(units) {
@@ -285,6 +305,7 @@
     endEnemyTurn,
     checkGameOver,
     setGameOver,
-    addLogEntry
+    addLogEntry,
+    getCurrentWeather
   };
 }));

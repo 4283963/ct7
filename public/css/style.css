@@ -45,6 +45,17 @@ body {
   margin-top: 4px;
 }
 
+.weather-info {
+  font-size: 14px;
+  color: #ffd54f;
+  margin-top: 4px;
+  padding: 6px 12px;
+  background: rgba(255, 213, 79, 0.1);
+  border-radius: 6px;
+  display: inline-block;
+  border: 1px solid rgba(255, 213, 79, 0.3);
+}
+
 .lobby-panel {
   display: flex;
   justify-content: center;
@@ -269,6 +280,25 @@ body {
   padding: 12px;
   border-radius: 8px;
   border: 1px solid #0f3460;
+}
+
+.terrain-panel {
+  background: #16213e;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #0f3460;
+}
+
+.terrain-panel h4 {
+  color: #81c784;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+#terrainInfo {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #b0bec5;
 }
 
 .unit-panel h3 {
